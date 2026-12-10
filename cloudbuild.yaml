@@ -1,0 +1,56 @@
+# Cloud Build trigger config: build the backend image, push it, deploy it to Cloud Run.
+# Trigger settings: Configuration type = "Cloud Build configuration file", location = /cloudbuild.yaml
+# The database URL is NOT here: it comes from Secret Manager (secret: hub-database-url).
+substitutions:
+  _SERVICE_NAME: manufacturing360-agentai
+  _DEPLOY_REGION: us-east4
+  _AR_REPO: cloud-run-source-deploy
+  _FRONTEND_URLS: https://manufacturing360-ui-754532687303.europe-west1.run.app,https://blue-sea-0817d8900.6.azurestaticapps.net
+  _PUBLIC_URL: https://manufacturing360-ui-754532687303.europe-west1.run.app
+
+steps:
+  - id: Build
+    name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - -t
+      - ${_DEPLOY_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$COMMIT_SHA
+      - .
+
+  - id: Push
+    name: gcr.io/cloud-builders/docker
+    args:
+      - push
+      - ${_DEPLOY_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$COMMIT_SHA
+
+  # 1 GiB memory (512 MiB is too small), CPU always on and exactly one instance:
+  # the Maintenance and Quality agents run in background threads inside the API.
+  - id: Deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE_NAME}
+      - --image=${_DEPLOY_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$COMMIT_SHA
+      - --region=${_DEPLOY_REGION}
+      - --platform=managed
+      - --port=8080
+      - --memory=1Gi
+      - --cpu=1
+      - --no-cpu-throttling
+      - --min-instances=1
+      - --max-instances=1
+      - --timeout=300
+      - --set-secrets=HUB_DATABASE_URL=hub-database-url:latest
+      - --update-env-vars=^@^CORS_ORIGINS=${_FRONTEND_URLS}@HUB_PUBLIC_URL=${_PUBLIC_URL}@HUB_EVENT_POLL_SECONDS=10@HUB_SIMULATOR_AUTOSTART=false
+      - --allow-unauthenticated
+      - --labels=managed-by=gcp-cloud-build-deploy-cloud-run,commit-sha=$COMMIT_SHA
+
+images:
+  - ${_DEPLOY_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$COMMIT_SHA
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: 1200s
