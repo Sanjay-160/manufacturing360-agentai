@@ -66,7 +66,7 @@ class _PostgresConnection:
     # Read transactions share that copy (``shared``) while the store version is unchanged; any write transaction bumps
     # the version, so the next read starts a fresh copy. Write transactions keep a private copy that Store.put updates.
     PRELOAD_AFTER = 2                  # write transactions; reads load a kind into the shared copy on first use
-    NEVER_PRELOAD = {"audit", "delivery", "execution"}          # growing logs, read by their own queries
+    NEVER_PRELOAD = {"audit", "delivery", "execution", "daily_report"}   # growing or large: read by their own queries
     WRITES = ("INSERT", "UPDATE", "DELETE")
 
     def __init__(self, connection, shared=None, seed=None, connect=None):

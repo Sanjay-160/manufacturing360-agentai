@@ -666,11 +666,12 @@ class QualityService:
             # single-CAPA endpoint and in the stored spike records.
             for spike in spikes:
                 history = spike["evidence"].get("historical_rejections") or []
-                spike["historical_rejections_total"] = len(history)
+                spike["historical_rejections_total"] = spike["evidence"].get("historical_rejections_total", len(history))
                 spike["evidence"] = {**spike["evidence"], "historical_rejections": history[-REPORT_LIST_LIMIT:]}
             for capa in capas:
                 history = capa["supporting_evidence"].get("historical_rejections") or []
-                capa["historical_rejections_total"] = len(history)
+                capa["historical_rejections_total"] = capa["supporting_evidence"].get(
+                    "historical_rejections_total", len(history))
                 capa["supporting_evidence"] = {**capa["supporting_evidence"],
                                                "historical_rejections": history[-REPORT_LIST_LIMIT:]}
                 recurring = capa["recurrence_after_implementation"]

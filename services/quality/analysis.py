@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from services.quality.models import InspectionLot
 from services.quality.store import row, timestamp
 
+HISTORY_EVIDENCE_LIMIT = 50     # latest earlier rejected lots kept as evidence in each spike
 
 def quantities(lots):
     inspected = sum(lot["inspected"] for lot in lots)
@@ -124,11 +125,15 @@ def hypotheses(lot: InspectionLot, history, maintenance, materials):
             "hypothesis": "The rejection change may reflect a process or measurement shift. Verify the inspection setup.",
             "evidence": [evidence_source(row(lot), "Inspection lot", f"{lot.rejected}/{lot.inspected} rejected.")],
         })
+    rejected_history = [record for record in history if record["rejected"]]
     return result, {
+        # Every earlier lot of the product would make each stored spike bigger than the last; keep the latest ones
+        # and the full count.
         "historical_rejections": [
             evidence_source(record, "Inspection history", f"{record['rejected']}/{record['inspected']} rejected.")
-            for record in history if record["rejected"]
+            for record in rejected_history[-HISTORY_EVIDENCE_LIMIT:]
         ],
+        "historical_rejections_total": len(rejected_history),
         "overlapping_maintenance": overlapping, "material_history": related_material,
         "baseline_from": timestamp(lot.source_timestamp - timedelta(days=28)),
     }
