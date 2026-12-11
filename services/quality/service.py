@@ -17,6 +17,7 @@ from services.quality.complaints import extract_complaint
 from services.quality.models import Complaint, InspectionLot
 from services.quality.store import Conflict, Store, row, timestamp, utc_now
 
+REPORT_LIST_LIMIT = 50          # latest earlier-lot / recurrence entries per spike or CAPA in the daily report
 
 def event_id(*parts):
     key = json.dumps(parts, separators=(",", ":")).encode()
@@ -519,7 +520,9 @@ class QualityService:
                 "source_timestamp": current["source_timestamp"] if current else None,
                 "source_id": current["source_id"] if current else None}
 
-    def capa_view(self, db, draft):
+    def capa_view(self, db, draft, sources=None):
+        """``sources``: (production, machine_reading, capa_status) records already loaded by the caller, so a list of
+        CAPAs does not read all three kinds again for every draft."""
         status = self.store.get(db, "capa_status", draft["id"])
         finding = status["finding"] if status else None
         confirmed = bool(status and status["status"] == "closed" and status.get("finding_confirmed"))
@@ -552,7 +555,7 @@ class QualityService:
         if lot:
             factors, extra_evidence = production_evidence(
                 InspectionLot.model_validate(lot),
-                *(self.store.records(db, kind) for kind in ("production", "machine_reading", "capa_status")),
+                *(sources or tuple(self.store.records(db, kind) for kind in ("production", "machine_reading", "capa_status"))),
             )
         return {
             **draft, "status": status["status"] if status else "draft",
@@ -654,10 +657,25 @@ class QualityService:
                 self.alert_view(db, spike, source["batches"].get(spike["lot"]["batch"]) if source else None, sources)
                 for spike in self.store.records(db, "spike", start, end)
             ]
-            capas = [self.capa_view(db, draft) for draft in self.store.records(db, "draft")]
+            capas = [self.capa_view(db, draft, sources) for draft in self.store.records(db, "draft")]
             linked = {capa["id"] for capa in capas}
-            capas.extend(self.capa_view(db, {"id": status["draft_id"]})
+            capas.extend(self.capa_view(db, {"id": status["draft_id"]}, sources)
                          for status in sources[2] if status["draft_id"] not in linked)
+            # The two lists below grow with every lot of the same product. In this all-in-one report keep the latest
+            # REPORT_LIST_LIMIT and send the full count, so the page stays small; the full lists are still on the
+            # single-CAPA endpoint and in the stored spike records.
+            for spike in spikes:
+                history = spike["evidence"].get("historical_rejections") or []
+                spike["historical_rejections_total"] = len(history)
+                spike["evidence"] = {**spike["evidence"], "historical_rejections": history[-REPORT_LIST_LIMIT:]}
+            for capa in capas:
+                history = capa["supporting_evidence"].get("historical_rejections") or []
+                capa["historical_rejections_total"] = len(history)
+                capa["supporting_evidence"] = {**capa["supporting_evidence"],
+                                               "historical_rejections": history[-REPORT_LIST_LIMIT:]}
+                recurring = capa["recurrence_after_implementation"]
+                capa["recurrence_total"] = len(recurring)
+                capa["recurrence_after_implementation"] = recurring[-REPORT_LIST_LIMIT:]
             latest = db.execute("SELECT ts FROM records WHERE kind='lot' ORDER BY ts DESC LIMIT 1").fetchone()
             dispatch = [
                 self.dispatch(item["batch"], source["batches"].get(item["batch"]) if source else None)
